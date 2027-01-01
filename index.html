@@ -30,6 +30,10 @@ background-attachment:fixed}
 .hero p{color:var(--muted);font-size:14px;margin:10px 0 0}
 #title{outline:none;caret-color:#b48cff;padding:0 4px;border-radius:10px}
 #title:focus{background:#fff6;box-shadow:0 0 0 2px var(--lav)}
+.goalrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:16px}
+.goalrow .rupee{font-weight:800;margin-left:4px}
+#goalin{border:2px solid var(--line);border-radius:999px;padding:7px 12px;font:inherit;font-weight:800;width:150px;color:var(--ink);background:#fffdfb;outline:none}
+#goalin:focus{border-color:var(--lav)}
 .edit-hint{font-size:11px;color:var(--muted);margin-top:2px}
 .tabs{display:flex;gap:10px;justify-content:center;margin:18px 0 16px;flex-wrap:wrap}
 .tab{border:2px solid var(--line);background:var(--card);color:var(--ink);padding:10px 18px;border-radius:999px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;transition:transform .15s}
@@ -109,6 +113,11 @@ background-attachment:fixed}
 
   <div class="tabs" id="tabs"></div>
 
+  <div class="card noprint" id="goalcard" style="display:none">
+    <div class="goalrow"><b>🎯 Your goal</b><span class="rupee">₹</span><input id="goalin" type="number" inputmode="numeric" min="1000" max="5000000" step="100"><button class="btn on" id="goalset">Set goal</button></div>
+    <div class="note" id="goalnote" style="margin-top:8px"></div>
+  </div>
+
   <div class="card">
     <div class="stats" id="stats"></div>
     <div class="flight" id="flight">
@@ -154,6 +163,14 @@ const PLANS = {
   lakh: {name:"✈️ ₹1,00,000 big trip", goal:100000, min:50, max:500, step:10, seed:2027100, backup:50000},
   fifty:{name:"🧳 ₹50,000 mini trip",  goal:50000,  min:20, max:250, step:10, seed:2027050}
 };
+function customPlan(goal){
+  const avg = goal/365, step = avg>=100 ? 10 : (avg>=20 ? 5 : 1);
+  goal = Math.round(goal/step)*step;
+  const min = Math.max(step, Math.floor(avg*0.2/step)*step);
+  const max = Math.max(min + 2*step, Math.ceil(avg*1.8/step)*step);
+  return {name:"🎯 My own goal", goal, min, max, step, seed:2027000+goal, half:Math.round(goal/2/step)*step, custom:true};
+}
+const clampGoal = g => Math.min(5000000, Math.max(1000, Math.round(+g || 0)));
 const MILESTONES = [[0.1,"🛂","Passport ready"],[0.25,"🎫","Flights fund"],[0.5,"🏨","Stays sorted"],[0.75,"🍜","Food & fun"],[1,"🏝️","Bon voyage!"]];
 const MONTH_E = ["❄️","💌","🌷","🌸","🌼","⛱️","🌊","🍉","🍂","🎃","🍁","🎄"];
 const MONTH_C = ["#a9d6ff","#ffb5c8","#a8e6cf","#ffb5c8","#ffe08a","#ffd3b0","#a9d6ff","#ff9fb0","#f7c59f","#ffc38a","#e8b49a","#a8e6cf"];
@@ -175,6 +192,7 @@ function buildAmounts(p){
   return a;
 }
 const AMOUNTS = {}; for (const k in PLANS) AMOUNTS[k] = buildAmounts(PLANS[k]);
+function setCustom(goal){ PLANS.custom = customPlan(clampGoal(goal)); AMOUNTS.custom = buildAmounts(PLANS.custom); }
 const dates = Array.from({length:DAYS}, (_,i) => new Date(YEAR,0,1+i));
 function todayIndex(){ const n=new Date(); return Math.round((new Date(n.getFullYear(),n.getMonth(),n.getDate()) - new Date(YEAR,0,1))/86400000); }
 
@@ -183,7 +201,9 @@ const load = k => { try { return new Set(JSON.parse(ls.get("savings2027_"+k,"[]"
 const save = (k,set) => ls.set("savings2027_"+k, JSON.stringify([...set]));
 let plan = ls.get("savings2027_active","lakh"); if(!PLANS[plan]) plan="lakh";
 let filter = "all";
-const state = { lakh: load("lakh"), fifty: load("fifty") };
+setCustom(ls.get("savings2027_customGoal", "25000"));
+if(!PLANS[plan]) plan="lakh";
+const state = { lakh: load("lakh"), fifty: load("fifty"), custom: load("custom") };
 
 const dest = document.getElementById("dest");
 dest.value = ls.get("savings2027_dest","");
@@ -231,7 +251,8 @@ function renderSummary(){
   document.getElementById("trail").style.width = (w*pct/100) + "px";
   document.getElementById("plane").style.left = (22 + w*pct/100) + "px";
   const pin = document.getElementById("pin");
-  if (p.backup){ pin.style.display="block"; pin.style.left=(22 + w*p.backup/p.goal)+"px"; pin.textContent = fmt(p.backup)+" Plan B"; }
+  const pinAmt = p.backup || p.half;
+  if (pinAmt){ pin.style.display="block"; pin.style.left=(22 + w*pinAmt/p.goal)+"px"; pin.textContent = fmt(pinAmt)+(p.backup?" Plan B":" halfway"); }
   else pin.style.display="none";
 
   document.getElementById("stamps").innerHTML = MILESTONES.map(([f,e,l]) =>
@@ -240,6 +261,7 @@ function renderSummary(){
   const bn = [];
   if (saved >= p.goal) bn.push(`<div class="banner good">🎉 <b>You did it!</b> ${fmt(saved)} saved – pack your bags${dest.value?" for "+esc(dest.value):""}! 🧳</div>`);
   else {
+    if (p.half && saved >= p.half) bn.push(`<div class="banner gold">🌟 <b>Halfway there!</b> ${fmt(saved)} saved – the second half is all downhill ✈️</div>`);
     if (p.backup && saved >= p.backup) bn.push(`<div class="banner gold">🌟 <b>${fmt(p.backup)} Plan B secured!</b> Even if you stop here, the mini trip is funded. Keep flying for the big one ✈️</div>`);
     if (ti >= 0 && ti < DAYS){
       const behind = shouldHave - saved;
@@ -289,7 +311,25 @@ function renderMonths(){
   }
 }
 
-function renderAll(){ renderTabs(); renderSummary(); renderMonths(); }
+function renderGoalCard(){
+  const c = document.getElementById("goalcard");
+  c.style.display = plan==="custom" ? "block" : "none";
+  if (plan!=="custom") return;
+  const p = PLANS.custom, gi = document.getElementById("goalin");
+  if (document.activeElement !== gi) gi.value = p.goal;
+  document.getElementById("goalnote").textContent = `Type any amount from ₹1,000 to ₹50,00,000 and tap Set goal. Daily amounts: ${fmt(p.min)}–${fmt(p.max)}, about ${fmt(p.goal/365)} a day. Changing the goal clears the ticks on this tab only.`;
+}
+document.getElementById("goalset").onclick = () => {
+  const raw = document.getElementById("goalin").value, g = clampGoal(raw);
+  if (!raw || +raw < 1000 || +raw > 5000000){ alert("Please enter a goal between ₹1,000 and ₹50,00,000."); return; }
+  if (customPlan(g).goal === PLANS.custom.goal) return;
+  if (state.custom.size && !confirm("Changing your goal clears the days you've ticked on this tab. Continue?")) return;
+  ls.set("savings2027_customGoal", String(g)); setCustom(g);
+  state.custom = new Set(); save("custom", state.custom);
+  renderAll(); toast("New goal: " + fmt(PLANS.custom.goal) + " 🎯");
+};
+document.getElementById("goalin").onkeydown = e => { if (e.key==="Enter") document.getElementById("goalset").click(); };
+function renderAll(){ renderTabs(); renderGoalCard(); renderSummary(); renderMonths(); }
 
 document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => {
   filter = b.dataset.f; document.querySelectorAll("[data-f]").forEach(x=>x.classList.toggle("on", x===b)); renderMonths();
@@ -300,7 +340,7 @@ document.getElementById("jump").onclick = () => {
 };
 document.getElementById("print").onclick = () => window.print();
 document.getElementById("export").onclick = () => {
-  const data = JSON.stringify({lakh:[...state.lakh], fifty:[...state.fifty], dest:dest.value, title:ls.get("savings2027_title","")});
+  const data = JSON.stringify({lakh:[...state.lakh], fifty:[...state.fifty], custom:[...state.custom], customGoal:PLANS.custom.goal, dest:dest.value, title:ls.get("savings2027_title","")});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data],{type:"application/json"}));
   a.download = "wanderlust-fund-2027-backup.json"; a.click();
@@ -309,6 +349,7 @@ document.getElementById("import").onclick = () => document.getElementById("file"
 document.getElementById("file").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(t => { const d = JSON.parse(t);
+    if (d.customGoal){ ls.set("savings2027_customGoal", String(d.customGoal)); setCustom(d.customGoal); }
     for (const k in PLANS){ state[k] = new Set(d[k]||[]); save(k,state[k]); }
     if (d.dest!==undefined){ dest.value=d.dest; ls.set("savings2027_dest",d.dest); }
     if (d.title!==undefined){ ls.set("savings2027_title",d.title); applyTitle(d.title); }

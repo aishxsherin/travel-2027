@@ -32,8 +32,12 @@ background-attachment:fixed}
 #title:focus{background:#fff6;box-shadow:0 0 0 2px var(--lav)}
 .goalrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:16px}
 .goalrow .rupee{font-weight:800;margin-left:4px}
-#goalin{border:2px solid var(--line);border-radius:999px;padding:7px 12px;font:inherit;font-weight:800;width:150px;color:var(--ink);background:#fffdfb;outline:none}
-#goalin:focus{border-color:var(--lav)}
+#goalname,#goalin,#goaldate{border:2px solid var(--line);border-radius:999px;padding:7px 12px;font:inherit;font-weight:700;color:var(--ink);background:#fffdfb;outline:none}
+#goalname{width:180px}
+#goalin{width:150px}
+#goaldate{width:170px}
+#goalname:focus,#goalin:focus,#goaldate:focus{border-color:var(--lav)}
+.goalrow label{display:flex;align-items:center;gap:6px}
 .edit-hint{font-size:11px;color:var(--muted);margin-top:2px}
 .tabs{display:flex;gap:10px;justify-content:center;margin:18px 0 16px;flex-wrap:wrap}
 .tab{border:2px solid var(--line);background:var(--card);color:var(--ink);padding:10px 18px;border-radius:999px;font:inherit;font-size:15px;font-weight:700;cursor:pointer;transition:transform .15s}
@@ -87,6 +91,7 @@ background-attachment:fixed}
 .day.done .a{opacity:.55;text-decoration:line-through;text-decoration-thickness:2px}
 .day.done::after{content:attr(data-s);position:absolute;top:-8px;right:-6px;font-size:17px;transform:rotate(12deg);filter:drop-shadow(0 2px 2px rgba(0,0,0,.12))}
 .day.missed{background:var(--peach-soft);border-color:var(--peach)}
+.day.outside{opacity:.4;cursor:default}
 .day.today{box-shadow:0 0 0 3px var(--sky);border-color:#6fb7ff}
 .day.hidden{visibility:hidden}
 .day.pop{animation:pop .35s}
@@ -108,14 +113,14 @@ background-attachment:fixed}
     <h1><span id="title" contenteditable="true" spellcheck="false">Wanderlust Fund 2027</span></h1>
     <div class="edit-hint noprint">tap the title or trip name to rename ✏️</div>
     <div class="dest">📍 Trip to <input id="dest" maxlength="28" placeholder="dream place"></div>
-    <p>A little different amount every day, 1 Jan – 31 Dec. Tap a day once it's in your travel jar 🫙</p>
+    <p>Presets run 1 Jan – 31 Dec; named goals run through your chosen 2027 target date. Tap a day once it's in your travel jar 🫙</p>
   </div>
 
   <div class="tabs" id="tabs"></div>
 
-  <div class="card noprint" id="goalcard" style="display:none">
-    <div class="goalrow"><b>🎯 Your goal</b><span class="rupee">₹</span><input id="goalin" type="number" inputmode="numeric" min="1000" max="5000000" step="100"><button class="btn on" id="goalset">Set goal</button></div>
-    <div class="note" id="goalnote" style="margin-top:8px"></div>
+  <div class="card noprint" id="goalcard">
+    <div class="goalrow"><b>🎯 Add a savings goal</b><label>Name <input id="goalname" type="text" maxlength="32" placeholder="New adventure"></label><label>Amount <span class="rupee">₹</span><input id="goalin" type="number" inputmode="numeric" min="1000" max="5000000" step="100" placeholder="25000"></label><label>Target date <input id="goaldate" type="date" min="2027-01-01" max="2027-12-31" value="2027-12-31"></label><button class="btn on" id="goaladd">Add goal</button></div>
+    <div class="note" id="goalnote" style="margin-top:8px">Set a name, amount, and target date in 2027. Your daily savings plan runs from 1 Jan through that date.</div>
   </div>
 
   <div class="card">
@@ -151,7 +156,7 @@ background-attachment:fixed}
       <span><span class="sw" style="background:var(--peach-soft);border-color:var(--peach)"></span>Past day, not saved yet</span>
       <span><span class="sw" style="border-color:#6fb7ff;box-shadow:0 0 0 2px var(--sky)"></span>Today</span>
     </div>
-    <p>Missed a day? No stress – tick it whenever you catch up, only the total matters. Your ticks live in this browser, so tap <b>Backup</b> once in a while.</p>
+    <p>Missed a day? No stress – tick it whenever you catch up, only the total matters. Named goals include days from 1 Jan through their target date. Your ticks live in this browser, so tap <b>Backup</b> once in a while.</p>
   </div>
   <div class="foot">made with 💕 for the next adventure</div>
 </div>
@@ -163,14 +168,31 @@ const PLANS = {
   lakh: {name:"✈️ ₹1,00,000 big trip", goal:100000, min:50, max:500, step:10, seed:2027100, backup:50000},
   fifty:{name:"🧳 ₹50,000 mini trip",  goal:50000,  min:20, max:250, step:10, seed:2027050}
 };
-function customPlan(goal){
-  const avg = goal/365, step = avg>=100 ? 10 : (avg>=20 ? 5 : 1);
-  goal = Math.round(goal/step)*step;
+const BASE_PLANS = ["lakh","fifty"];
+const clampGoal = g => Math.min(5000000, Math.max(1000, Math.round(+g || 0)));
+const dayIndexForDate = value => {
+  const [year,month,day] = (value || "").split("-").map(Number);
+  if (year!==YEAR || !month || !day) return -1;
+  const date = new Date(year,month-1,day);
+  if (date.getFullYear()!==year || date.getMonth()!==month-1 || date.getDate()!==day) return -1;
+  const index = Math.round((date-new Date(YEAR,0,1))/86400000);
+  return index>=0 && index<DAYS ? index : -1;
+};
+function normalizeGoal(g){
+  if (!g || typeof g!=="object" || typeof g.id!=="string" || !/^[a-zA-Z0-9_-]+$/.test(g.id)) return null;
+  if (BASE_PLANS.includes(g.id)) return null;
+  if (typeof g.name!=="string" || !g.name.trim() || dayIndexForDate(g.targetDate)<0) return null;
+  if (!Number.isFinite(+g.goal) || +g.goal<1000 || +g.goal>5000000) return null;
+  return {id:g.id, name:g.name.trim().slice(0,32), goal:clampGoal(g.goal), targetDate:g.targetDate};
+}
+function customPlan(def){
+  const goal = clampGoal(def.goal), days = dayIndexForDate(def.targetDate)+1;
+  const avg = goal/days, step = avg>=100 ? 10 : (avg>=20 ? 5 : 1);
+  const roundedGoal = Math.round(goal/step)*step;
   const min = Math.max(step, Math.floor(avg*0.2/step)*step);
   const max = Math.max(min + 2*step, Math.ceil(avg*1.8/step)*step);
-  return {name:"🎯 My own goal", goal, min, max, step, seed:2027000+goal, half:Math.round(goal/2/step)*step, custom:true};
+  return {name:"🎯 "+def.name, goal:roundedGoal, min, max, step, seed:2027000+roundedGoal+(days===DAYS?0:days), half:Math.round(roundedGoal/2/step)*step, days, targetDate:def.targetDate, custom:true};
 }
-const clampGoal = g => Math.min(5000000, Math.max(1000, Math.round(+g || 0)));
 const MILESTONES = [[0.1,"🛂","Passport ready"],[0.25,"🎫","Flights fund"],[0.5,"🏨","Stays sorted"],[0.75,"🍜","Food & fun"],[1,"🏝️","Bon voyage!"]];
 const MONTH_E = ["❄️","💌","🌷","🌸","🌼","⛱️","🌊","🍉","🍂","🎃","🍁","🎄"];
 const MONTH_C = ["#a9d6ff","#ffb5c8","#a8e6cf","#ffb5c8","#ffe08a","#ffd3b0","#a9d6ff","#ff9fb0","#f7c59f","#ffc38a","#e8b49a","#a8e6cf"];
@@ -181,29 +203,51 @@ const fmt = n => "₹" + Math.round(n).toLocaleString("en-IN");
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
 function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
-function buildAmounts(p){
+function buildAmounts(p, length=DAYS){
   const r = rng(p.seed), steps = (p.max-p.min)/p.step;
-  const a = Array.from({length:DAYS}, () => p.min + Math.floor(r()*(steps+1))*p.step);
+  const a = Array.from({length}, () => p.min + Math.floor(r()*(steps+1))*p.step);
   let diff = p.goal - a.reduce((s,x)=>s+x,0);
   while (diff !== 0){
-    const i = Math.floor(r()*DAYS), d = diff>0 ? p.step : -p.step;
+    const i = Math.floor(r()*length), d = diff>0 ? p.step : -p.step;
     if (a[i]+d >= p.min && a[i]+d <= p.max){ a[i]+=d; diff-=d; }
   }
-  return a;
+  return a.concat(Array(DAYS-length).fill(0));
 }
-const AMOUNTS = {}; for (const k in PLANS) AMOUNTS[k] = buildAmounts(PLANS[k]);
-function setCustom(goal){ PLANS.custom = customPlan(clampGoal(goal)); AMOUNTS.custom = buildAmounts(PLANS.custom); }
+const AMOUNTS = {}; for (const k of BASE_PLANS) AMOUNTS[k] = buildAmounts(PLANS[k]);
 const dates = Array.from({length:DAYS}, (_,i) => new Date(YEAR,0,1+i));
 function todayIndex(){ const n=new Date(); return Math.round((new Date(n.getFullYear(),n.getMonth(),n.getDate()) - new Date(YEAR,0,1))/86400000); }
 
 const ls = {get(k,d){try{const v=localStorage.getItem(k);return v===null?d:v;}catch(e){return d;}}, set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
 const load = k => { try { return new Set(JSON.parse(ls.get("savings2027_"+k,"[]"))); } catch(e){ return new Set(); } };
 const save = (k,set) => ls.set("savings2027_"+k, JSON.stringify([...set]));
-let plan = ls.get("savings2027_active","lakh"); if(!PLANS[plan]) plan="lakh";
 let filter = "all";
-setCustom(ls.get("savings2027_customGoal", "25000"));
-if(!PLANS[plan]) plan="lakh";
-const state = { lakh: load("lakh"), fifty: load("fifty"), custom: load("custom") };
+const legacyAmount = ls.get("savings2027_customGoal",null);
+const hasLegacyTicks = load("custom").size>0 || ls.get("savings2027_active","") === "custom";
+const legacyGoal = legacyAmount!==null || hasLegacyTicks
+  ? normalizeGoal({id:"custom",name:"My own goal",goal:legacyAmount || "25000",targetDate:"2027-12-31"})
+  : null;
+let goalDefinitions;
+const savedGoals = ls.get("savings2027_goals",null);
+try {
+  const saved = savedGoals===null ? null : JSON.parse(savedGoals);
+  goalDefinitions = Array.isArray(saved) ? saved.map(normalizeGoal).filter(Boolean) : (legacyGoal ? [legacyGoal] : []);
+} catch(e){ goalDefinitions = legacyGoal ? [legacyGoal] : []; }
+if (savedGoals===null) ls.set("savings2027_goals",JSON.stringify(goalDefinitions));
+function configureGoals(){
+  for (const k of Object.keys(PLANS)) if (!BASE_PLANS.includes(k)) delete PLANS[k];
+  for (const k of Object.keys(AMOUNTS)) if (!BASE_PLANS.includes(k)) delete AMOUNTS[k];
+  for (const def of goalDefinitions){
+    const p = customPlan(def);
+    PLANS[def.id] = p;
+    AMOUNTS[def.id] = buildAmounts(p,p.days);
+  }
+  state = {};
+  for (const k of BASE_PLANS) state[k] = load(k);
+  for (const def of goalDefinitions) state[def.id] = load(def.id==="custom" ? "custom" : "goal_"+def.id);
+}
+let state = {};
+configureGoals();
+let plan = ls.get("savings2027_active","lakh"); if(!PLANS[plan]) plan="lakh";
 
 const dest = document.getElementById("dest");
 dest.value = ls.get("savings2027_dest","");
@@ -223,6 +267,7 @@ function renderTabs(){
   for (const k in PLANS){
     const b = document.createElement("button");
     b.className = "tab " + k + (k===plan?" active":""); b.textContent = PLANS[k].name;
+    if (PLANS[k].targetDate) b.title = "Target: " + PLANS[k].targetDate;
     b.onclick = () => { plan = k; ls.set("savings2027_active",k); renderAll(); };
     el.appendChild(b);
   }
@@ -232,18 +277,19 @@ function renderSummary(){
   const p = PLANS[plan], a = AMOUNTS[plan], done = state[plan];
   const saved = [...done].reduce((s,i)=>s+a[i],0);
   const ti = todayIndex();
-  const elapsed = Math.max(0, Math.min(DAYS, ti+1));
-  let shouldHave = 0; for (let i=0;i<Math.min(Math.max(ti,0),DAYS);i++) shouldHave += a[i];
-  let streak = 0; { let i = Math.min(ti, DAYS-1); if (i>=0 && !done.has(i)) i--; while (i>=0 && done.has(i)){ streak++; i--; } }
+  const goalDays = p.days || DAYS;
+  const elapsed = Math.max(0, Math.min(goalDays, ti+1));
+  let shouldHave = 0; for (let i=0;i<Math.min(Math.max(ti,0),goalDays);i++) shouldHave += a[i];
+  let streak = 0; { let i = Math.min(ti, goalDays-1); if (i>=0 && !done.has(i)) i--; while (i>=0 && done.has(i)){ streak++; i--; } }
   const pct = Math.min(100, saved / p.goal * 100);
-  const todayAmt = ti>=0 && ti<DAYS ? a[ti] : null;
+  const todayAmt = ti>=0 && ti<goalDays ? a[ti] : null;
   const items = [
     ["💰 In the jar", fmt(saved)],
     ["🗺️ Still to go", fmt(Math.max(0,p.goal - saved))],
     ["🌈 Progress", pct.toFixed(1) + "%"],
-    ["📅 Days ticked", done.size + " / " + DAYS],
+    ["📅 Days ticked", done.size + " / " + goalDays],
     ["🔥 Streak", streak + (streak===1?" day":" days")],
-    [todayAmt!==null ? "☀️ Today's amount" : "☀️ Starts", todayAmt!==null ? fmt(todayAmt) + (done.has(ti)?" ✓":"") : (ti<0 ? "1 Jan 2027" : "Trip time!")]
+    [todayAmt!==null ? "☀️ Today's amount" : "☀️ Starts", todayAmt!==null ? fmt(todayAmt) + (done.has(ti)?" ✓":"") : (ti<0 ? "1 Jan 2027" : (p.custom && ti>=goalDays ? "Goal period ended" : "Trip time!"))]
   ];
   document.getElementById("stats").innerHTML = items.map(([k,v])=>`<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
 
@@ -286,20 +332,22 @@ function renderMonths(){
     let planned=0, got=0;
     for (let i=start;i<idx;i++){ planned+=a[i]; if(done.has(i)) got+=a[i]; }
     const card = document.createElement("div"); card.className = "card month"; card.id = "m"+m;
-    card.innerHTML = `<div class="mhead"><h2>${MONTH_E[m]} ${MONTHS[m]}</h2><span class="mt">${fmt(got)} of ${fmt(planned)}${got>=planned?" 💯":""}</span></div><div class="mbar"><div style="width:${got/planned*100}%;background:${MONTH_C[m]}"></div></div>`;
+    card.innerHTML = `<div class="mhead"><h2>${MONTH_E[m]} ${MONTHS[m]}</h2><span class="mt">${fmt(got)} of ${fmt(planned)}${planned>0 && got>=planned?" 💯":""}</span></div><div class="mbar"><div style="width:${planned ? got/planned*100 : 0}%;background:${MONTH_C[m]}"></div></div>`;
     const g = document.createElement("div"); g.className = "grid";
     g.innerHTML = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>`<div class="dow">${d}</div>`).join("");
     const lead = (new Date(YEAR,m,1).getDay()+6)%7;
     for (let k=0;k<lead;k++) g.appendChild(document.createElement("div"));
     for (let i=start;i<idx;i++){
       const c = document.createElement("div"), isDone = done.has(i);
-      let cls = "day" + (isDone?" done":"") + (!isDone && i<ti ? " missed":"") + (i===ti?" today":"");
+      const outside = !a[i];
+      let cls = "day" + (isDone?" done":"") + (!isDone && i<ti && !outside ? " missed":"") + (i===ti?" today":"") + (outside?" outside":"");
       if ((filter==="todo" && isDone) || (filter==="done" && !isDone)) cls += " hidden";
       c.className = cls; c.dataset.i = i; c.dataset.s = STICKERS[(i*7)%STICKERS.length];
       if (isDone) c.style.background = MONTH_C[m] + "55", c.style.borderColor = MONTH_C[m];
-      c.title = dates[i].toDateString() + " – " + fmt(a[i]);
-      c.innerHTML = `<span class="d">${dates[i].getDate()}</span><span class="a">${fmt(a[i])}</span>`;
+      c.title = dates[i].toDateString() + (outside ? " – outside this goal's period" : " – " + fmt(a[i]));
+      c.innerHTML = `<span class="d">${dates[i].getDate()}</span><span class="a">${outside?"—":fmt(a[i])}</span>`;
       c.onclick = () => {
+        if (outside) return;
         const adding = !done.has(i);
         adding ? done.add(i) : done.delete(i); save(plan, done);
         renderSummary(); renderMonths();
@@ -312,23 +360,26 @@ function renderMonths(){
 }
 
 function renderGoalCard(){
-  const c = document.getElementById("goalcard");
-  c.style.display = plan==="custom" ? "block" : "none";
-  if (plan!=="custom") return;
-  const p = PLANS.custom, gi = document.getElementById("goalin");
-  if (document.activeElement !== gi) gi.value = p.goal;
-  document.getElementById("goalnote").textContent = `Type any amount from ₹1,000 to ₹50,00,000 and tap Set goal. Daily amounts: ${fmt(p.min)}–${fmt(p.max)}, about ${fmt(p.goal/365)} a day. Changing the goal clears the ticks on this tab only.`;
+  document.getElementById("goalcard").style.display = "block";
 }
-document.getElementById("goalset").onclick = () => {
-  const raw = document.getElementById("goalin").value, g = clampGoal(raw);
+document.getElementById("goaladd").onclick = () => {
+  const name = document.getElementById("goalname").value.trim();
+  const raw = document.getElementById("goalin").value, goal = clampGoal(raw);
+  const targetDate = document.getElementById("goaldate").value;
+  if (!name){ alert("Please give your goal a name."); return; }
   if (!raw || +raw < 1000 || +raw > 5000000){ alert("Please enter a goal between ₹1,000 and ₹50,00,000."); return; }
-  if (customPlan(g).goal === PLANS.custom.goal) return;
-  if (state.custom.size && !confirm("Changing your goal clears the days you've ticked on this tab. Continue?")) return;
-  ls.set("savings2027_customGoal", String(g)); setCustom(g);
-  state.custom = new Set(); save("custom", state.custom);
-  renderAll(); toast("New goal: " + fmt(PLANS.custom.goal) + " 🎯");
+  if (dayIndexForDate(targetDate)<0){ alert("Please choose a target date in 2027."); return; }
+  const id = "goal-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);
+  const def = normalizeGoal({id,name,goal,targetDate});
+  goalDefinitions.push(def);
+  ls.set("savings2027_goals", JSON.stringify(goalDefinitions));
+  configureGoals();
+  plan = id; ls.set("savings2027_active",id);
+  document.getElementById("goalname").value = "";
+  document.getElementById("goalin").value = "";
+  renderAll(); toast("Goal added: " + name + " 🎯");
 };
-document.getElementById("goalin").onkeydown = e => { if (e.key==="Enter") document.getElementById("goalset").click(); };
+document.getElementById("goalin").onkeydown = e => { if (e.key==="Enter") document.getElementById("goaladd").click(); };
 function renderAll(){ renderTabs(); renderGoalCard(); renderSummary(); renderMonths(); }
 
 document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => {
@@ -340,7 +391,15 @@ document.getElementById("jump").onclick = () => {
 };
 document.getElementById("print").onclick = () => window.print();
 document.getElementById("export").onclick = () => {
-  const data = JSON.stringify({lakh:[...state.lakh], fifty:[...state.fifty], custom:[...state.custom], customGoal:PLANS.custom.goal, dest:dest.value, title:ls.get("savings2027_title","")});
+  const legacy = goalDefinitions.find(g=>g.id==="custom");
+  const data = JSON.stringify({
+    lakh:[...state.lakh], fifty:[...state.fifty],
+    custom:state.custom ? [...state.custom] : [],
+    customGoal:legacy ? PLANS.custom.goal : undefined,
+    goals:goalDefinitions,
+    goalTicks:Object.fromEntries(goalDefinitions.map(g=>[g.id,[...state[g.id]]])),
+    dest:dest.value, title:ls.get("savings2027_title","")
+  });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data],{type:"application/json"}));
   a.download = "wanderlust-fund-2027-backup.json"; a.click();
@@ -349,8 +408,30 @@ document.getElementById("import").onclick = () => document.getElementById("file"
 document.getElementById("file").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(t => { const d = JSON.parse(t);
-    if (d.customGoal){ ls.set("savings2027_customGoal", String(d.customGoal)); setCustom(d.customGoal); }
-    for (const k in PLANS){ state[k] = new Set(d[k]||[]); save(k,state[k]); }
+    if (Array.isArray(d.goals)){
+      const imported = d.goals.map(normalizeGoal);
+      if (imported.some(g=>!g) || new Set(imported.map(g=>g.id)).size!==imported.length) throw new Error("Invalid goals");
+      const ticks = d.goalTicks || {};
+      const importedTicks = imported.map(def=>{
+        const values = ticks[def.id] || (def.id==="custom" ? d.custom : []);
+        if (!Array.isArray(values)) throw new Error("Invalid goal ticks");
+        return [def.id==="custom" ? "custom" : "goal_"+def.id, new Set(values)];
+      });
+      goalDefinitions = imported;
+      ls.set("savings2027_goals", JSON.stringify(goalDefinitions));
+      for (const [key,values] of importedTicks) save(key,values);
+    } else if (d.customGoal){
+      const goal = clampGoal(d.customGoal);
+      let legacy = goalDefinitions.find(g=>g.id==="custom");
+      if (!legacy){ legacy={id:"custom",name:"My own goal",goal,targetDate:"2027-12-31"}; goalDefinitions.push(legacy); }
+      else legacy.goal=goal;
+      ls.set("savings2027_customGoal", String(goal));
+      ls.set("savings2027_goals", JSON.stringify(goalDefinitions));
+      if (Array.isArray(d.custom)) save("custom",new Set(d.custom));
+    }
+    for (const k of BASE_PLANS) if (Array.isArray(d[k])) save(k,new Set(d[k]));
+    configureGoals();
+    if (!PLANS[plan]){ plan="lakh"; ls.set("savings2027_active",plan); }
     if (d.dest!==undefined){ dest.value=d.dest; ls.set("savings2027_dest",d.dest); }
     if (d.title!==undefined){ ls.set("savings2027_title",d.title); applyTitle(d.title); }
     renderAll(); toast("Backup restored 💖");
